@@ -78,7 +78,6 @@ main64:
 	wrmsr
 	mov rcx, r15 		; to be loaded into RIP
 	mov r11, 0x202 		; to be loaded into EFLAGS
-	vmcall
 	o64 sysret 			; Use "o64 sysret" if you assemble with NASM to keep Long Mode
 
 align 8

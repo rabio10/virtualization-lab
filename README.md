@@ -10,4 +10,4 @@ The project is composed of 3 labs with different goals:
 Each lab contains an intruction file (INSTRUCTIONS.md)
 The labs 1 & 2 contains also their answers (ANSWERS.md).
 
-#### Contact: yves.kone@ens-lyon.fr
+#### Contact: yves.kone@univ-grenoble-alpes.fr
