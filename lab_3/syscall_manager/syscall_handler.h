@@ -40,4 +40,5 @@
 #define ARG6  regs->r9
 
 int syscall_handler(uint8_t *memory,int vcpufd);
+int dump(uint8_t *memory, int vcpufd);
 #endif

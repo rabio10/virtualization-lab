@@ -6,6 +6,9 @@
 /* TODO */
 void SAVE()
 {
+    // trigger VM exit
+    // 3000 is my custom code in rax
+    syscall(3000); // probably this is what should be used to triggetr a VM exit in manager.c => syscall_handler.c  ; see https://www.man7.org/linux/man-pages/man2/syscall.2.html 
 }
 
 char *buff_1 = "Hello World !!!\n";

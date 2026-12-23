@@ -3,6 +3,7 @@
 int kvmfd, vmfd, vcpufd;
 struct kvm_run *run;
 uint8_t *memory;
+size_t memory_size;
 int slot_id = 0;
 int create_vm(void)
 {
@@ -35,6 +36,7 @@ int add_memory(size_t size, uint64_t start)
         .memory_size = size,
         .userspace_addr = (uint64_t)memory,
     };
+    memory_size = size;
     ret = ioctl(vmfd, KVM_SET_USER_MEMORY_REGION, &guest_region);
     if (ret == -1)
         err(1, "KVM_SET_USER_MEMORY_REGION");
@@ -146,4 +148,9 @@ int vmexit_handler(int exit_reason)
 uint8_t *get_memory()
 {
     return memory;
+}
+
+size_t get_memory_size()
+{
+    return memory_size;
 }

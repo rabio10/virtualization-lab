@@ -1,6 +1,15 @@
 #define _GNU_SOURCE
 #include "syscall_handler.h"
 
+/* Host-side state of the file opened by the guest (the app opens only one).
+ * Filled in case 2 (open), read by dump(). The path is COPIED: we keep the
+ * string itself, not a pointer into guest memory. */
+#define PATH_MAX_LEN 256
+char saved_path[PATH_MAX_LEN];
+int saved_flags;
+int saved_fd = -1;
+
+
 int syscall_handler(uint8_t *memory, int vcpufd)
 {
     struct kvm_regs regs;
@@ -43,6 +52,9 @@ int syscall_handler(uint8_t *memory, int vcpufd)
         /* The same operation is applied to obtain the HVA of the path */
         char *path = &mem[arg1];
         regs.rax = open(path, arg2, arg3);
+        strncpy(saved_path, path, PATH_MAX_LEN - 1);
+        saved_flags = arg2;
+        saved_fd = regs.rax;
         printf("VM_APP - OPEN %s %lld %lld - return %lld\n", path, arg2, arg3, regs.rax);
         break;
     case 3: /* close */
@@ -59,6 +71,11 @@ int syscall_handler(uint8_t *memory, int vcpufd)
         break;
     case 231: /* exit_group - USELESS HERE */
         break;
+    case 3000:
+        printf("VM_APP - SAVE OPERATION\n");
+        // should dump VM state to a file
+        dump(memory, vcpufd);
+        return 0; // so that launch_vm while(1) breaks 
     default:
         printf("VM_APP - undefind syscall %lld\n", regs.rax);
         break;
@@ -67,4 +84,52 @@ int syscall_handler(uint8_t *memory, int vcpufd)
     /* Update the vCPU register for the system calls return values */
     ioctl(vcpufd, KVM_SET_REGS, &regs);
     return 1;
+}
+
+/* Save STAR and LSTAR (set by boot.asm, not part of kvm_sregs) */
+static void dump_msrs(int vcpufd, FILE *f)
+{
+    size_t size = sizeof(struct kvm_msrs) + 2 * sizeof(struct kvm_msr_entry);
+    struct kvm_msrs *msrs = calloc(1, size);
+    msrs->nmsrs = 2;
+    msrs->entries[0].index = 0xC0000081; /* STAR */
+    msrs->entries[1].index = 0xC0000082; /* LSTAR */
+    ioctl(vcpufd, KVM_GET_MSRS, msrs);   /* KVM fills entries[i].data */
+    fwrite(msrs, size, 1, f);
+    free(msrs);
+}
+
+/* Save what restore needs to rebuild the host fd: path, flags, fd number, offset */
+static void dump_fd(FILE *f)
+{
+    off_t offset = lseek(saved_fd, 0, SEEK_CUR); /* current position, without moving it */
+    fwrite(saved_path, PATH_MAX_LEN, 1, f);
+    fwrite(&saved_flags, sizeof(saved_flags), 1, f);
+    fwrite(&saved_fd, sizeof(saved_fd), 1, f);
+    fwrite(&offset, sizeof(offset), 1, f);
+}
+
+int dump(uint8_t *memory, int vcpufd){
+    struct kvm_regs regs;
+    struct kvm_sregs sregs;
+    struct kvm_fpu fpu;
+
+    FILE *fd = fopen("vm_state.dump", "wb");
+
+    /* Read the vCPU registers */
+    ioctl(vcpufd, KVM_GET_REGS, &regs);
+    ioctl(vcpufd, KVM_GET_SREGS, &sregs); // https://docs.kernel.org/virt/kvm/api.html#kvm-get-sregs
+    ioctl(vcpufd, KVM_GET_FPU, &fpu);
+
+    fwrite(&regs, sizeof(regs), 1, fd);
+    fwrite(&sregs, sizeof(sregs), 1, fd);
+    dump_msrs(vcpufd, fd);
+    fwrite(&fpu, sizeof(fpu), 1, fd);
+    dump_fd(fd);
+
+    size_t mem_size = get_memory_size();
+    fwrite(&mem_size, sizeof(size_t), 1, fd);
+    fwrite(memory, sizeof(uint8_t), mem_size, fd);
+    fclose(fd);
+    return 0;
 }

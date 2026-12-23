@@ -74,6 +74,7 @@ int create_bootstrap();
 int launch_vm(uint64_t, uint64_t, uint64_t);
 int vmexit_handler(int);
 uint8_t *get_memory(void);
+size_t get_memory_size();
 int setup_tss(uint32_t);
 int ident_paging(uint8_t *);
 void setup_idt();
