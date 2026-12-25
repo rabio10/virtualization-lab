@@ -3,11 +3,11 @@
 #include "../../utils/util.h"
 #include "../../memory_manager/memory.h"
 
-/* fread avec vérification d'erreur */
+/* fread with error checking */
 static void read_or_die(void *dst, size_t size, FILE *f)
 {
     if (fread(dst, 1, size, f) != size)
-        errx(1, "vm_state.dump : lecture incomplete");
+        errx(1, "vm_state.dump: incomplete read");
 }
 
 int main(void)
@@ -18,18 +18,18 @@ int main(void)
     size_t msrs_size = sizeof(struct kvm_msrs) + 2 * sizeof(struct kvm_msr_entry);
     struct kvm_msrs *msrs = malloc(msrs_size);
 
-    /* 1. Lire l'image de la VM */
+    /* 1. Read the VM image file */
     FILE *f = fopen("vm_state.dump", "rb");
     if (!f)
         err(1, "vm_state.dump");
 
-    /* Le vCPU */
+    /* vCPU state */
     read_or_die(&regs, sizeof(regs), f);
     read_or_die(&sregs, sizeof(sregs), f);
     read_or_die(msrs, msrs_size, f);
     read_or_die(&fpu, sizeof(fpu), f);
 
-    /* Le fichier ouvert (ordre de dump_fd) */
+    /* Open file state (same order as dump_fd) */
     char path[256];
     int flags, saved_fd;
     off_t offset;
@@ -38,19 +38,36 @@ int main(void)
     read_or_die(&saved_fd, sizeof(saved_fd), f);
     read_or_die(&offset, sizeof(offset), f);
 
-    /* Taille de la memoire */
+    /* Guest memory size */
     size_t mem_size;
     read_or_die(&mem_size, sizeof(mem_size), f);
 
-    printf("rax=%llu rip=0x%llx\n", regs.rax, regs.rip);
-    printf("path=%s flags=%d fd=%d offset=%ld mem_size=%zu\n",
-           path, flags, saved_fd, offset, mem_size);
+    /* 2. Create a blank VM and load the memory */
+    create_vm();                              /* the VM */
+    create_bootstrap();                       /* the vCPU, its CPUID and the run area */
+    add_memory(mem_size, 0);                  /* empty RAM at guest physical address 0 */
+    read_or_die(get_memory(), mem_size, f);   /* copy the saved RAM */
 
-    /* 2. Creer une VM vierge et charger la memoire */
-    /* 3. Restaurer le vCPU */
-    /* 4. Restaurer le fichier */
-    /* 5. Relancer la VM */
+    fclose(f);
 
-    fclose(f);   /* a deplacer apres la lecture de la memoire */
+    /* 3. Restore the vCPU */
+    restore_vcpu(&regs, &sregs, msrs, &fpu);
+    free(msrs);
+
+    /* 4. Restore the file on the same fd (without truncating it) */
+    int fd = open(path, flags & ~(O_CREAT | O_EXCL | O_TRUNC));
+    if (fd == -1)
+        err(1, "open %s", path);
+    if (fd != saved_fd) {
+        if (dup2(fd, saved_fd) == -1)
+            err(1, "dup2");
+        close(fd);
+    }
+    if (lseek(saved_fd, offset, SEEK_SET) == -1)
+        err(1, "lseek");
+
+    /* 5. Resume the VM */
+    printf("VM_APP - RESTORE OPERATION\n");
+    resume_vm();
     return 0;
 }

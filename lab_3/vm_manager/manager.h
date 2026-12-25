@@ -78,4 +78,7 @@ size_t get_memory_size();
 int setup_tss(uint32_t);
 int ident_paging(uint8_t *);
 void setup_idt();
+int restore_vcpu(struct kvm_regs *, struct kvm_sregs *,
+                 struct kvm_msrs *, struct kvm_fpu *);
+int resume_vm(void);
 #endif
