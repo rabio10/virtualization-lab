@@ -2,6 +2,9 @@
 #include "../../load_manager/loader.h"
 #include "../../utils/util.h"
 #include "../../memory_manager/memory.h"
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include "../../utils/migration.h"
 
 /* fread with error checking */
 static void read_or_die(void *dst, size_t size, FILE *f)
@@ -10,7 +13,41 @@ static void read_or_die(void *dst, size_t size, FILE *f)
         errx(1, "vm_state.dump: incomplete read");
 }
 
-int main(void)
+/* Wait for the VMM client and return the connection as a stream */
+static FILE *receive_vm_state(void)
+{
+    int server = socket(AF_INET, SOCK_STREAM, 0);
+    if (server == -1)
+        err(1, "socket");
+
+    /* allow restarting the server right away on the same port */
+    int yes = 1;
+    setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+
+    struct sockaddr_in addr = {
+        .sin_family = AF_INET,
+        .sin_port = htons(MIGRATION_PORT),
+        .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+    };
+    if (bind(server, (struct sockaddr *)&addr, sizeof(addr)) == -1)
+        err(1, "bind");
+    if (listen(server, 1) == -1)
+        err(1, "listen");
+
+    fprintf(stderr, "VMM server: waiting on port %d\n", MIGRATION_PORT);
+    int conn = accept(server, NULL, NULL);
+    if (conn == -1)
+        err(1, "accept");
+    close(server);
+
+    FILE *f = fdopen(conn, "rb");
+    if (!f)
+        err(1, "fdopen");
+    return f;
+}
+
+
+int main(int argc, char *argv[])
 {
     struct kvm_regs regs;
     struct kvm_sregs sregs;
@@ -18,8 +55,12 @@ int main(void)
     size_t msrs_size = sizeof(struct kvm_msrs) + 2 * sizeof(struct kvm_msr_entry);
     struct kvm_msrs *msrs = malloc(msrs_size);
 
-    /* 1. Read the VM image file */
-    FILE *f = fopen("vm_state.dump", "rb");
+    /* 1. Read the VM state: from the image file, or from the network (--net) */
+    FILE *f;
+    if (argc > 1 && strcmp(argv[1], "--net") == 0)
+        f = receive_vm_state();
+    else
+        f = fopen("vm_state.dump", "rb");
     if (!f)
         err(1, "vm_state.dump");
 
