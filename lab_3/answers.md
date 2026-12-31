@@ -51,3 +51,36 @@
 * Where execution resumes: the saved RIP points to the `sysret` instruction that follows `hlt` in the syscall handler of boot.asm. sysret returns to the application (address in RCX, flags in R11), right after SAVE(). The application then writes "Bye Bye !!!", closes the file and exits.
 
 * Limitations: restore must be run from vm_src/ (relative paths), only one open file is supported, and the file must not be modified between SAVE and RESTORE.
+
+# Bonus
+
+* Goal: migrate the VM between two VMM processes on the same machine. The VM state goes through a TCP socket (127.0.0.1, port 5555) instead of an image file.
+
+* Both modes are kept, using the same code:
+    - `make save` / `make restore`: through vm_state.dump (Steps 1 to 3)
+    - `make save_net` / `make restore_net`: over the network (option `--net`)
+
+* VMM server (restore.c):
+    - receive_vm_state() does socket, bind, listen and accept, then turns the connection into a FILE* with fdopen()
+    - the rest of the restore is unchanged: create a blank VM, load the memory, restore the vCPU and the open file, resume
+
+* VMM client (save.c and syscall_handler.c):
+    - on SAVE, dump() connects to the server with connect_to_server() and writes the state into the socket
+    - write errors are checked, then the client prints
+    ```bash 
+    VM STATE SENT 
+    ```
+    and exits
+
+* The state format is the same in both modes, so only the source and destination of the stream change.
+
+* The port is defined in utils/migration.h, shared by the client and the server.
+
+* How to run, from vm_src/:
+    1. Terminal 1: `make restore_net`, wait for 
+    ```bash
+    VMM server: waiting on port 5555
+    ```
+    2. Terminal 2: `make save_net`
+
+* Limitations: both VMMs must run on the same machine and from the same directory, because only the path, flags, fd number and offset of the open file are sent, not its content. The connection is neither authenticated nor encrypted, so it only listens on the loopback interface.
