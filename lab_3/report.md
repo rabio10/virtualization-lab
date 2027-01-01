@@ -4,6 +4,22 @@
 **Authors:** ABOUAISSA Rabii, AKHMARI Mohammed-Yassine, ELKASIRI Hajar, OUAHMANE Yassine, SADIKI Chayma\
 **Course:** Virtualization M2 Mosig 2026/2027
 
+## Table of contents
+
+- [1. General architecture](#1-general-architecture)
+  - [1.1 Roles](#11-roles)
+  - [1.2 Interactions](#12-interactions)
+  - [1.3 Workflow of the VM application](#13-workflow-of-the-vm-application)
+- [2. Implementation](#2-implementation)
+  - [2.1 VM state and image format](#21-vm-state-and-image-format)
+  - [2.2 SAVE](#22-save)
+  - [2.3 RESTORE](#23-restore)
+  - [2.4 Bonus: migration between two VMMs](#24-bonus-migration-between-two-vmms)
+  - [2.5 How to run](#25-how-to-run)
+- [3. Challenges](#3-challenges)
+  - [Limitations](#limitations)
+- [Acknowledgements](#acknowledgements)
+
 ## 1. General architecture
 
 ### 1.1 Roles
@@ -106,7 +122,11 @@ From `lab_3/vm_src/`:
 
 ## 3. Challenges
 
-<!-- difficulties met on SAVE -->
+**Triggering SAVE.** We first thought of using `exit()`, but the application must be able to continue after the restore. All system calls cause the same VM exit (`KVM_EXIT_HLT`), and only `rax` tells them apart, so we defined our own system call number (3000).
+
+**Choosing what to save.** It was not obvious which parts of the VM belong in the image. Our rule is to save what the guest changed while running (registers, MSRs, FPU, memory, open file) and to leave out what the restore creates again by calling the same setup functions: the VM and vCPU, the CPUID and the `kvm_run` area.
+
+**Saving the MSRs and the memory with the right size.** `sizeof` was misleading in both cases: `sizeof(struct kvm_msrs)` covers only the 8-byte header, not the entries, and `sizeof(memory)` is the size of a pointer. We allocate the header plus two entries and set their indices (`STAR`, `LSTAR`) before calling `KVM_GET_MSRS`, and `manager.c` now keeps the memory size (`get_memory_size()`).
 
 **Keeping the same file descriptor.** The guest memory still holds the descriptor number (8), but the host file is closed when the first VMM exits. We reopen it and use `dup2()` to give it the same number.
 
@@ -130,3 +150,5 @@ From `lab_3/vm_src/`:
 - `kvm-bindings` crate (sizes of the KVM structures): https://docs.rs/crate/kvm-bindings/0.14.0/source/src/x86_64/bindings.rs
 - Linux manual pages (`syscall(2)`, `open(2)`, `dup2(2)`, `lseek(2)`, `socket(2)`): https://man7.org/linux/man-pages/
 - LWN.net, "Using the KVM API" (Josh Triplett): https://lwn.net/Articles/658511/
+- Josh Triplett, "Build your own virtual machine with /dev/kvm and Rust!" (!!Con 2019, video): https://www.youtube.com/watch?v=A_diEEpAfpM
+- rust-vmm project (virtualization components in Rust): https://github.com/rust-vmm/rust-vmm
