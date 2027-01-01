@@ -1,7 +1,7 @@
 # ScratchVM - Lab 3: VM Migration
 
 **Group:** 6\
-**Authors:** ABOUISSA Rabii, AKHMARI Mohammed-Yassine, ELKASIRI Hajar, OUAHMANE Yassine, SADIKI Chayma\
+**Authors:** ABOUAISSA Rabii, AKHMARI Mohammed-Yassine, ELKASIRI Hajar, OUAHMANE Yassine, SADIKI Chayma\
 **Course:** Virtualization M2 Mosig 2026/2027
 
 ## 1. General architecture
@@ -16,9 +16,11 @@
 
 ### 1.2 Interactions
 
-![Interactions between the VM, the hypervisor (KVM) and the VMM](figures/interactions.png)
+![Interactions between the VM, the hypervisor (KVM) and the VMM](figures/interactions_detailed.png)
 
 The VMM drives KVM with `ioctl()` calls (`KVM_CREATE_VM`, `KVM_CREATE_VCPU`, `KVM_SET_USER_MEMORY_REGION`, `KVM_SET_REGS`, `KVM_RUN`). When the guest does something that must be handled outside the VM, KVM returns from `KVM_RUN` with an exit reason.
+
+The figure reads as a loop: (1) the VMM calls `ioctl(KVM_RUN)`, (2) KVM enters the VM and the guest code runs, (3) the guest executes `hlt`, which causes a VM exit to KVM, (4) `KVM_RUN` returns to the VMM with the reason `KVM_EXIT_HLT`. The VMM handles the system call and calls `KVM_RUN` again.
 
 ### 1.3 Workflow of the VM application
 
@@ -31,30 +33,43 @@ The VMM drives KVM with `ioctl()` calls (`KVM_CREATE_VM`, `KVM_CREATE_VCPU`, `KV
 5. `hlt` causes a VM exit (`KVM_EXIT_HLT`). The VMM reads the syscall number in `rax`, performs the operation on the host and writes the result back in `rax`.
 6. The VMM calls `KVM_RUN` again. The guest executes `sysret` and returns to the application.
 
+For example, when the application calls `open()`, `rax` contains 2. The VMM translates the address of the path from guest to host memory, calls `open()` on the host and puts the file descriptor in `rax`, which the application receives as the return value. The descriptor therefore belongs to the VMM process, not to the VM, which is why the migration must also save the state of the open file.
+
 ## 2. Implementation
 
 ### 2.1 VM state and image format
 
 The VM has no emulated device and system calls are synchronous, so there is no pending I/O to save. The image is a binary file written in this order:
 
-| Offset | Size (bytes) | Content |
-|---|---|---|
-| 0 | 144 | General purpose registers (`kvm_regs`) |
-| 144 | 312 | Special registers (`kvm_sregs`) |
-| 456 | 40 | MSRs `STAR` and `LSTAR` |
-| 496 | 416 | FPU state (`kvm_fpu`) |
-| 912 | 256 | Path of the open file |
-| 1168 | 4 | Open flags |
-| 1172 | 4 | File descriptor number |
-| 1176 | 8 | File offset |
-| 1184 | 8 | Guest memory size |
-| 1192 | 61440 | Guest memory |
+| Offset | Size (bytes) | Content | Needed to |
+|---|---|---|---|
+| 0 | 144 | General purpose registers and `rip` (`kvm_regs`) | resume at the right instruction |
+| 144 | 312 | Special registers (`kvm_sregs`): segments, control registers, `EFER` | stay in long mode with paging |
+| 456 | 40 | MSRs `STAR` and `LSTAR` | keep system calls working |
+| 496 | 416 | FPU and SSE state (`kvm_fpu`) | keep the floating-point and SSE state |
+| 912 | 256 | Path of the open file | reopen the file |
+| 1168 | 4 | Open flags | reopen the file with the same access mode |
+| 1172 | 4 | File descriptor number | give the file the same descriptor |
+| 1176 | 8 | File offset | continue at the same position |
+| 1184 | 8 | Guest memory size | allocate the same amount of memory |
+| 1192 | 61440 | Guest memory | recover the code, the stack and the page tables |
 
-Total: 62632 bytes.
+Total: 62632 bytes. There is no file header.
+
+The KVM structures are defined in the [KVM API documentation](https://docs.kernel.org/virt/kvm/api.html). Their sizes on x86-64 were obtained with `sizeof` and match those listed in [kvm-bindings](https://docs.rs/crate/kvm-bindings/0.14.0/source/src/x86_64/bindings.rs). The MSR part is an 8-byte `kvm_msrs` header followed by two 16-byte `kvm_msr_entry`. The path length (256) and the guest memory size (`0xF000` = 61440) are constants of our code.
+
+`STAR` and `LSTAR` are saved separately because `kvm_sregs` does not contain them. The boot code sets them, and it is not executed again on RESTORE.
 
 ### 2.2 SAVE
 
-`SAVE()` in `app.c` issues the custom system call 3000. It follows the usual syscall path and reaches `syscall_handler()`, which calls `dump()` and then returns 0 to stop the run loop. The VMM exits.
+`SAVE()` in `app.c` issues the custom system call 3000. It follows the same path as the other system calls (section 1.3), then:
+
+1. `syscall_handler()` calls `dump()` instead of a host system call;
+2. `dump()` reads the vCPU state from KVM with `KVM_GET_REGS`, `KVM_GET_SREGS`, `KVM_GET_MSRS` and `KVM_GET_FPU`;
+3. it writes this state, the open file information and the guest memory to `vm_state.dump`;
+4. the handler returns 0, which stops the run loop: the VM is not resumed and the VMM exits.
+
+Only the first `write()` has been done at this point: `Bye Bye !!!` is written after RESTORE.
 
 ![SAVE: the application stops after the first write](figures/save.png)
 
@@ -97,7 +112,7 @@ From `lab_3/vm_src/`:
 
 **Resuming without overwriting the registers.** `launch_vm()` initializes `rip`, `r14` and `r15`, so it cannot be used after a restore. We added `restore_vcpu()` and `resume_vm()`.
 
-**Reading an image without headers.** The fields have no label, so the restore must read exactly the same sizes in the same order as `dump()`. We printed the values after reading them and compared them with the expected ones.
+**Reading an image without a file header.** The fields have no label, so the restore must read exactly the same sizes in the same order as `dump()`. We printed the values after reading them and compared them with the expected ones.
 
 **Keeping all steps testable.** The network migration must not break the file-based version, so it is enabled by the `--net` option.
 
@@ -112,5 +127,6 @@ From `lab_3/vm_src/`:
 
 - Course material: `INSTRUCTIONS.md` and the source code of the virtualization labs.
 - Linux KVM API documentation: https://docs.kernel.org/virt/kvm/api.html
+- `kvm-bindings` crate (sizes of the KVM structures): https://docs.rs/crate/kvm-bindings/0.14.0/source/src/x86_64/bindings.rs
 - Linux manual pages (`syscall(2)`, `open(2)`, `dup2(2)`, `lseek(2)`, `socket(2)`): https://man7.org/linux/man-pages/
 - LWN.net, "Using the KVM API" (Josh Triplett): https://lwn.net/Articles/658511/
