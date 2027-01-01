@@ -1,6 +1,11 @@
 #define _GNU_SOURCE
 #include "syscall_handler.h"
 
+#include <netinet/in.h>
+#include "../utils/migration.h"
+
+int migrate_over_network = 0;
+
 /* Host-side state of the file opened by the guest (the app opens only one).
  * Filled in case 2 (open), read by dump(). The path is COPIED: we keep the
  * string itself, not a pointer into guest memory. */
@@ -109,12 +114,33 @@ static void dump_fd(FILE *f)
     fwrite(&offset, sizeof(offset), 1, f);
 }
 
+/* Connect to the VMM server and return the connection as a stream */
+static FILE *connect_to_server(void)
+{
+    int sock = socket(AF_INET, SOCK_STREAM, 0);
+    if (sock == -1)
+        err(1, "socket");
+
+    struct sockaddr_in addr = {
+        .sin_family = AF_INET,
+        .sin_port = htons(MIGRATION_PORT),
+        .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+    };
+    if (connect(sock, (struct sockaddr *)&addr, sizeof(addr)) == -1)
+        err(1, "connect");
+
+    return fdopen(sock, "wb");
+}
+
 int dump(uint8_t *memory, int vcpufd){
     struct kvm_regs regs;
     struct kvm_sregs sregs;
     struct kvm_fpu fpu;
 
-    FILE *fd = fopen("vm_state.dump", "wb");
+    FILE *fd = migrate_over_network ? connect_to_server()
+                                    : fopen("vm_state.dump", "wb");
+    if (!fd)
+        err(1, "cannot open the VM state destination");
 
     /* Read the vCPU registers */
     ioctl(vcpufd, KVM_GET_REGS, &regs);
@@ -130,6 +156,11 @@ int dump(uint8_t *memory, int vcpufd){
     size_t mem_size = get_memory_size();
     fwrite(&mem_size, sizeof(size_t), 1, fd);
     fwrite(memory, sizeof(uint8_t), mem_size, fd);
-    fclose(fd);
+        int write_error = ferror(fd);
+    if (fclose(fd) != 0 || write_error)
+        errx(1, "failed to write the VM state");
+
+    if (migrate_over_network)
+        printf("VM_APP - VM STATE SENT\nVMM EXITING\n");
     return 0;
 }

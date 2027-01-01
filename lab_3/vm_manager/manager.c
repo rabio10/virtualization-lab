@@ -154,3 +154,34 @@ size_t get_memory_size()
 {
     return memory_size;
 }
+
+int restore_vcpu(struct kvm_regs *regs, struct kvm_sregs *sregs,
+                 struct kvm_msrs *msrs, struct kvm_fpu *fpu)
+{
+    if (ioctl(vcpufd, KVM_SET_SREGS, sregs) == -1)
+        err(1, "KVM_SET_SREGS");
+
+    /* KVM_SET_MSRS returns the number of MSRs written */
+    if (ioctl(vcpufd, KVM_SET_MSRS, msrs) != (int)msrs->nmsrs)
+        errx(1, "KVM_SET_MSRS");
+
+    if (ioctl(vcpufd, KVM_SET_FPU, fpu) == -1)
+        err(1, "KVM_SET_FPU");
+
+    if (ioctl(vcpufd, KVM_SET_REGS, regs) == -1)
+        err(1, "KVM_SET_REGS");
+
+    return 0;
+}
+
+int resume_vm(void)
+{
+    while (1)
+    {
+        if (ioctl(vcpufd, KVM_RUN, NULL) == -1)
+            err(1, "KVM_RUN");
+        if (vmexit_handler(run->exit_reason) == 0)
+            break;
+    }
+    return 0;
+}

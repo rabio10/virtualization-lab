@@ -2,14 +2,18 @@
 #include "../../load_manager/loader.h"
 #include "../../utils/util.h"
 #include "../../memory_manager/memory.h"
+#include "../../utils/migration.h"
+
 
 #define VM_MEMORY_SIZE  0xF000
 #define STACK_ADDRESS   0xE000
 #define STACK_SIZE      0x3000
 
 
-int main(int argc, char *argv)
+int main(int argc, char *argv[])
 {
+    migrate_over_network = argc > 1 && strcmp(argv[1], "--net") == 0;
+    
     /* creation de la machine virtuelle: RAM et vCPUs */
     create_vm();
     create_bootstrap();

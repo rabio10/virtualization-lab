@@ -16,9 +16,17 @@ save: musl  boot app_img
 	$(GCC) ../syscall_manager/syscall_handler.c ../vm_manager/manager.c ../load_manager/loader.c ../memory_manager/memory.c src/save.c -o bin/save 
 	./bin/save
 
+save_net: musl boot app_img
+	$(GCC) ../syscall_manager/syscall_handler.c ../vm_manager/manager.c ../load_manager/loader.c ../memory_manager/memory.c src/save.c -o bin/save 
+	./bin/save --net
+
 restore:
 	$(GCC) ../syscall_manager/syscall_handler.c ../vm_manager/manager.c ../load_manager/loader.c ../memory_manager/memory.c src/restore.c -o bin/restore 
 	./bin/restore
+	
+restore_net:	
+	$(GCC) ../syscall_manager/syscall_handler.c ../vm_manager/manager.c ../load_manager/loader.c ../memory_manager/memory.c src/restore.c -o bin/restore 
+	./bin/restore --net
 
 app_img:
 	$(MUSL) -static -c $(SRC)/app.c 
